@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -115,6 +117,12 @@ class _PlayerKeysState extends ConsumerState<PlayerKeys>
   final _node = FocusNode(debugLabel: 'player-keys');
   late final RemoteSeek _remoteSeek;
   LogicalKeyboardKey? _heldSeekKey;
+  int _remoteGeneration = 0;
+  Duration? _remoteTarget;
+  (Duration, Future<Duration?>)? _remoteLookup;
+  Duration? _remoteChecked;
+  (Duration, Duration)? _remotePreview;
+  Duration? _awaitingPicture;
 
   @override
   void initState() {
@@ -126,17 +134,96 @@ class _PlayerKeysState extends ConsumerState<PlayerKeys>
           ref.read(positionProvider).valueOrNull ??
           Duration.zero,
       duration: () => ref.read(durationProvider).valueOrNull ?? Duration.zero,
-      onSeek: (target, delta) {
-        ref.read(playerControllerProvider).seekTo(target);
-        ref.read(pendingSeekProvider.notifier).state = target;
-        ref.read(skipFeedbackProvider).bump(delta);
-      },
+      onSeek: _stageRemoteSeek,
     );
   }
 
-  void _stopSeeking() {
+  Duration get _position =>
+      ref.read(positionProvider).valueOrNull ?? Duration.zero;
+
+  bool _isRemoteCurrent(int generation) =>
+      mounted && generation == _remoteGeneration;
+
+  void _stageRemoteSeek(Duration target, int delta) {
+    _remoteTarget = target;
+    ref.read(pendingSeekProvider.notifier).state = target;
+    ref.read(skipFeedbackProvider).bump(delta);
+    if (_remoteLookup != null || _awaitingPicture != null) return;
+
+    final generation = _remoteGeneration;
+    final lookup = ref
+        .read(playerControllerProvider)
+        .seekShortcut(
+          target,
+          from: _position,
+          exactFallback: false,
+          isCurrent: () => _isRemoteCurrent(generation),
+        );
+    _remoteLookup = (target, lookup);
+    unawaited(
+      lookup.then((landing) {
+        if (!_isRemoteCurrent(generation)) return;
+        _remoteLookup = null;
+        _remoteChecked = target;
+        if (landing != null) {
+          _remotePreview = (target, landing);
+          _awaitingPicture = landing;
+        }
+      }),
+    );
+  }
+
+  Future<void> _releaseSeeking() async {
+    final generation = _remoteGeneration;
+    final target = _remoteTarget;
+    final lookup = _remoteLookup;
     _heldSeekKey = null;
     _remoteSeek.stop();
+    if (target == null) return;
+
+    // Reuse a lookup for this exact target if the key was released quickly.
+    if (lookup?.$1 == target) await lookup!.$2;
+    if (!_isRemoteCurrent(generation)) return;
+    final preview = _remotePreview;
+    final controller = ref.read(playerControllerProvider);
+    final Duration? landing;
+    if (preview?.$1 == target) {
+      landing = preview!.$2;
+    } else if (_remoteChecked == target) {
+      controller.seekTo(target);
+      landing = target;
+    } else {
+      landing = await controller.seekShortcut(
+        target,
+        from: _position,
+        isCurrent: () => _isRemoteCurrent(generation),
+      );
+    }
+    if (!_isRemoteCurrent(generation)) return;
+    if (landing != null && preview?.$1 != target) _awaitingPicture = landing;
+    final pending = ref.read(pendingSeekProvider.notifier);
+    if (pending.state == target) {
+      pending.state =
+          landing != null &&
+              (_position - landing).abs() >= const Duration(milliseconds: 700)
+          ? landing
+          : null;
+    }
+    _remoteTarget = null;
+  }
+
+  void _stopSeeking() {
+    _remoteGeneration++;
+    _heldSeekKey = null;
+    _remoteSeek.stop();
+    final pending = ref.read(pendingSeekProvider.notifier);
+    if (_remoteTarget != null && pending.state == _remoteTarget) {
+      pending.state = _remotePreview?.$2;
+    }
+    _remoteTarget = null;
+    _remoteLookup = null;
+    _remoteChecked = null;
+    _remotePreview = null;
   }
 
   @override
@@ -147,6 +234,7 @@ class _PlayerKeysState extends ConsumerState<PlayerKeys>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _remoteGeneration++;
     _remoteSeek.stop();
     _node.dispose();
     super.dispose();
@@ -209,7 +297,7 @@ class _PlayerKeysState extends ConsumerState<PlayerKeys>
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) {
       if (event.logicalKey == _heldSeekKey) {
-        _stopSeeking();
+        unawaited(_releaseSeeking());
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -234,6 +322,13 @@ class _PlayerKeysState extends ConsumerState<PlayerKeys>
       // down starts a hold; key-up stops it immediately.
       if (event is KeyDownEvent) {
         final settings = ref.read(settingsProvider);
+        if (_heldSeekKey != key) {
+          _remoteGeneration++;
+          _remoteTarget = null;
+          _remoteLookup = null;
+          _remoteChecked = null;
+          _remotePreview = null;
+        }
         _heldSeekKey = key;
         _remoteSeek.start(
           action == PlayerKeyAction.seekForward ? 1 : -1,
@@ -290,6 +385,19 @@ class _PlayerKeysState extends ConsumerState<PlayerKeys>
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(isTelevisionProvider)) {
+      ref.listen(videoProgressProvider, (_, next) {
+        final progress = next.valueOrNull;
+        final awaiting = _awaitingPicture;
+        final picture = progress?.videoPosition;
+        if (awaiting != null &&
+            picture != null &&
+            progress?.seeking == false &&
+            (picture - awaiting).abs() <= const Duration(seconds: 1)) {
+          _awaitingPicture = null;
+        }
+      });
+    }
     // Controls fading out take the focus out with them (they are excluded
     // from focus while hidden): bring it back here, or the next key would
     // go nowhere — and an invisible button must not keep it.
@@ -300,6 +408,7 @@ class _PlayerKeysState extends ConsumerState<PlayerKeys>
     ref.listen(currentVideoProvider, (before, after) {
       _stopSeeking();
       if (before?.resumeKey != after?.resumeKey) {
+        _awaitingPicture = null;
         ref.read(pendingSeekProvider.notifier).state = null;
       }
     });

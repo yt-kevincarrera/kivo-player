@@ -43,7 +43,7 @@ class TvPlayerControls extends ConsumerWidget {
     }
 
     void seek(int delta) {
-      ref.read(playerControllerProvider).skipBy(delta);
+      ref.read(playerControllerProvider).shortcutSkipBy(delta);
       ref.read(skipFeedbackProvider).bump(delta);
       ref.read(controlsVisibleProvider.notifier).show();
     }

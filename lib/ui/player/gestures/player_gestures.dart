@@ -95,13 +95,13 @@ class _PlayerGesturesState extends ConsumerState<PlayerGestures> {
     final st = ref.read(settingsProvider);
     switch (zone) {
       case TapZone.left:
-        ctrl.skipBy(-st.doubleTapSkipLeft);
+        ctrl.shortcutSkipBy(-st.doubleTapSkipLeft);
         _haptic();
         ref
             .read(rippleControllerProvider)
             .bump(left: true, seconds: st.doubleTapSkipLeft);
       case TapZone.right:
-        ctrl.skipBy(st.doubleTapSkipRight);
+        ctrl.shortcutSkipBy(st.doubleTapSkipRight);
         _haptic();
         ref
             .read(rippleControllerProvider)

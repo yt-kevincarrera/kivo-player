@@ -222,6 +222,7 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
 
         TvStorageBrowser.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger, ioExecutor) { runOnUiThread(it) }
+        SeekSyncSamples.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         // ── kivo/subtitles ── (its own file: this one is big enough already)
         SubtitleCharsets.attach(flutterEngine.dartExecutor.binaryMessenger, applicationContext, ioExecutor)

@@ -1,0 +1,3 @@
+Double-tap or use the remote to skip to a nearby keyframe and resume high-resolution video faster.
+Hold the remote's forward or back button to keep seeking. Release it when you reach the point you want.
+Android TV now includes library folders, playlists, search and watch filters, with improved remote navigation and recovery when the picture stalls while audio keeps playing.
