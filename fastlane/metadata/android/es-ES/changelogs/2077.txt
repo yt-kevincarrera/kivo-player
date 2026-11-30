@@ -1,0 +1,3 @@
+El doble toque y el mando pueden saltar a un fotograma clave cercano para reanudar antes la reproducción de videos de alta resolución.
+Mantén pulsado el botón de avance o retroceso del mando para seguir recorriendo el video. Suéltalo al llegar al punto que buscas.
+Android TV incorpora la biblioteca con carpetas, listas, búsqueda y filtros. También mejora la navegación con el mando y la recuperación de la imagen cuando el audio sigue sonando.

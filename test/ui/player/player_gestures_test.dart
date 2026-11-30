@@ -8,6 +8,8 @@ import 'package:kivo_player/player/engine/playback_provider.dart';
 import 'package:kivo_player/player/control/player_controller.dart';
 import 'package:kivo_player/platform/device_controls_provider.dart';
 import 'package:kivo_player/platform/interfaces/device_controls.dart';
+import 'package:kivo_player/platform/seek_sync_samples.dart';
+import 'package:kivo_player/player/open/video_source.dart';
 import 'package:kivo_player/ui/player/state/controls_visibility.dart';
 import 'package:kivo_player/ui/player/state/orientation_state.dart';
 import 'package:kivo_player/ui/player/gestures/player_gestures.dart';
@@ -34,6 +36,16 @@ class NoopControls implements DeviceControls {
   Stream<double> get systemVolumeStream => const Stream<double>.empty();
   @override
   Future<void> setVolumeKeyInterception(bool on) async {}
+}
+
+class _TestVideo extends CurrentVideoNotifier {
+  @override
+  VideoSession build() => const VideoSession(
+    playbackPath: '/high-resolution.mp4',
+    displayName: 'Fixture',
+    queue: ['/high-resolution.mp4'],
+    index: 0,
+  );
 }
 
 void main() {
@@ -71,8 +83,9 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('double tap on right edge skips forward', (tester) async {
-    final engine = FakePlaybackEngine();
+  testWidgets('double tap advances to an in-range 4K keyframe', (tester) async {
+    final engine = FakePlaybackEngine()
+      ..videoSizeValue = (width: 3840, height: 2160);
     addTearDown(engine.dispose);
     final s = await SettingsService.load(InMemorySettingsStore());
     final c = ProviderContainer(
@@ -80,6 +93,12 @@ void main() {
         settingsServiceProvider.overrideWithValue(s),
         playbackEngineProvider.overrideWithValue(engine),
         deviceControlsProvider.overrideWithValue(NoopControls()),
+        currentVideoProvider.overrideWith(_TestVideo.new),
+        seekSyncSampleProvider.overrideWithValue((path, target) async {
+          expect(path, '/high-resolution.mp4');
+          expect(target, const Duration(seconds: 70));
+          return target + const Duration(milliseconds: 750);
+        }),
       ],
     );
     // No addTearDown(c.dispose) here: this test disposes c explicitly before the
@@ -114,7 +133,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50)); // settle first tap
     await tester.tapAt(right); // second tap → double tap fires
     await tester.pump(const Duration(milliseconds: 50));
-    expect(engine.lastSeek, const Duration(minutes: 1, seconds: 10));
+    expect(engine.lastSeek, const Duration(milliseconds: 70750));
     // Dispose container to cancel HUD/controls timers before framework cleanup.
     c.dispose();
     await tester.pump();
